@@ -63,21 +63,21 @@ async def update_document_status(
     """
     try:
         success = await repository.update_status(document_id, payload.status)
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document with ID {document_id} not found.",
-            )
-        return {"message": f"Document status updated to {payload.status}."}
-    except HTTPException:
-        raise
     except Exception as exc:
-        logger.warning(
-            "Database unavailable (%s). Simulating status update for ID %s to %s.",
-            exc,
+        logger.exception(
+            "Database error updating document %s status to %s: %s",
             document_id,
             payload.status,
+            exc,
         )
-        return {
-            "message": f"Document status updated to {payload.status} (Simulated - DB offline)."
-        }
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update document status due to a database error.",
+        )
+
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document with ID {document_id} not found.",
+        )
+    return {"message": f"Document status updated to {payload.status}."}

@@ -48,7 +48,11 @@ class PostgresDocumentRepository(DocumentRepository):
         )
 
         self._session.add(model)
-        await self._session.flush()  # Generate UUID without committing yet
+        try:
+            await self._session.commit()
+        except Exception:
+            await self._session.rollback()
+            raise
         doc_id = model.id
 
         logger.info("Saved document extraction with ID: %s", doc_id)
@@ -94,7 +98,11 @@ class PostgresDocumentRepository(DocumentRepository):
             return False
 
         model.status = target_status
-        await self._session.flush()
+        try:
+            await self._session.commit()
+        except Exception:
+            await self._session.rollback()
+            raise
         logger.info("Updated document %s status to %s", document_id, target_status.value)
         return True
 

@@ -6,6 +6,35 @@ external I/O (Database, Groq/OpenAI, and File System).
 """
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.infrastructure.database.models import Base
+
+
+@pytest.fixture
+async def test_db_engine():
+    """
+    In-memory SQLite engine shared across connections (StaticPool), used to
+    exercise the real repository/commit code path without touching Postgres.
+    """
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    yield engine
+
+    await engine.dispose()
+
+
+@pytest.fixture
+def test_session_factory(test_db_engine):
+    """Session factory bound to the in-memory test engine."""
+    return async_sessionmaker(bind=test_db_engine, class_=AsyncSession, expire_on_commit=False)
 
 
 @pytest.fixture

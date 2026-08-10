@@ -75,19 +75,10 @@ async def extract_pdf(
             else DocumentStatus.APPROVED.value
         )
 
-        import uuid
-        try:
-            document_id = await repository.save(
-                result=extraction_result,
-                status=initial_status,
-            )
-        except Exception as db_exc:
-            document_id = uuid.uuid4()
-            logger.warning(
-                "Database error or connection offline (%s). Falling back to ephemeral ID: %s",
-                db_exc,
-                document_id,
-            )
+        document_id = await repository.save(
+            result=extraction_result,
+            status=initial_status,
+        )
 
         return {
             "document_id": str(document_id),

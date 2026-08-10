@@ -6,7 +6,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum, Float, String, Text
+from sqlalchemy import JSON, DateTime, Enum, Float, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -49,7 +49,9 @@ class DocumentModel(Base):
 
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
 
-    extracted_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    extracted_data: Mapped[dict] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=False
+    )
 
     confidence_score: Mapped[float] = mapped_column(Float, nullable=False)
 
