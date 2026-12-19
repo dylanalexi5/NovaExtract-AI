@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "API híbrida de extracción de datos desde CVs usando reglas e IA con instructor y Pydantic v2."
 authors = ["Dylan Rivera <dylanpasto@hotmail.com>"]
 readme = "README.md"
+license = "MIT"
 packages = [{ include = "app" }]
 
 [tool.poetry.dependencies]
