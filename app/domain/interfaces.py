@@ -42,6 +42,18 @@ class DocumentParser(ABC):
         ...
 
 
+@dataclass(frozen=True)
+class AnonymizedText:
+    """
+    Anonymized text plus the person names that were masked, in order of appearance.
+
+    The names stay on the server; only `text` is sent to the LLM.
+    """
+
+    text: str
+    person_names: tuple[str, ...] = ()
+
+
 class PIIAnonymizer(ABC):
     """Abstract port interface for Personally Identifiable Information (PII) anonymization."""
 
@@ -60,3 +72,12 @@ class PIIAnonymizer(ABC):
             PIIAnonymizationError: If anonymization processing fails.
         """
         ...
+
+    def anonymize_with_names(self, text: str) -> AnonymizedText:
+        """
+        Same as `anonymize`, and also returns the person names it masked.
+
+        The default implementation reports no names; implementations that can
+        detect people (such as Presidio) override it.
+        """
+        return AnonymizedText(text=self.anonymize(text))

@@ -94,7 +94,7 @@ class ExtractInformationUseCase:
         )
 
         # ── Layer 3: Fusion (Regex overrides LLM for structured fields) ──
-        merged_profile = self._merge_results(llm_profile, regex_result)
+        merged_profile = self._merge_results(llm_profile, regex_result, document.candidate_name)
 
         # ── Build Final Result ───────────────────────────────────────
         # Request confidence score from LLM in a separate lightweight call
@@ -138,6 +138,7 @@ class ExtractInformationUseCase:
     def _merge_results(
         llm_profile: CandidateProfile,
         regex_result: RegexExtractionResult,
+        candidate_name: str | None = None,
     ) -> CandidateProfile:
         """
         Merges regex-extracted fields into the LLM profile.
@@ -148,6 +149,10 @@ class ExtractInformationUseCase:
         - LLM results are preserved for semantic fields (skills, experience).
         """
         updates: dict[str, str | None] = {}
+
+        # The name detected by Presidio in the original text (the LLM only saw <PERSON>)
+        if candidate_name:
+            updates["full_name"] = candidate_name
 
         # Override email if regex found one (higher precision than LLM for patterns)
         if regex_result.emails:
