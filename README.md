@@ -1,219 +1,122 @@
-# NovaExtract AI 🚀
+# NovaExtract AI
 
-**NovaExtract AI** es una solución backend de extracción de datos construida con **FastAPI**, **Clean Architecture** y **Groq LPUs (Llama-3.3-70b)**, diseñada para automatizar la extracción estructurada de CVs y documentos en empresas SaaS B2B.
+API en **FastAPI** que recibe un CV en PDF y devuelve un perfil estructurado (experiencia, educación, habilidades, idiomas). Saca el texto con **PyMuPDF**, anonimiza los datos personales en local con **Microsoft Presidio**, pide los campos a un LLM compatible con la API de OpenAI (por defecto **Llama 3.3 70B en Groq**) a través de **instructor**, y guarda el resultado en **PostgreSQL** con una cola de revisión humana.
+
+Es un MVP que nació como prueba técnica. El razonamiento de negocio y las propuestas que no están construidas viven en [docs/diseno.md](docs/diseno.md).
 
 ---
 
-## 🛠️ Instrucciones de Instalación y Despliegue (Zero Friction)
+## Instalación
 
-### Requisitos Previos
-- **Docker & Docker Compose** (Recomendado).
-- **Python 3.11+** (Si se ejecuta en local).
-- **Groq API Key** (Obtenible gratuitamente en [console.groq.com](https://console.groq.com/keys)).
+### Requisitos
+- Docker y Docker Compose (recomendado), o Python 3.11 con Poetry y un PostgreSQL propio.
+- Una API key de Groq ([console.groq.com](https://console.groq.com/keys)) u otro proveedor compatible con OpenAI.
 
-### Opción 1: Despliegue Inmediato con Docker Compose 🐳
+### Opción 1: Docker Compose
 ```bash
-# 1. Clonar y configurar variables de entorno
 cp .env.example .env
-# Reemplazar GROQ_API_KEY en .env con tu API Key real
+# En .env, pon tu API key en OPENAI_API_KEY (la app usa el cliente de OpenAI apuntando a Groq)
 
-# 2. Levantar la infraestructura completa (API + PostgreSQL + Migraciones)
 docker compose up --build -d
-
-# 3. Probar la API interactiva en Swagger UI
-# Navegar a: http://localhost:8000/docs
 ```
+Levanta la API y PostgreSQL 15. Al arrancar, el contenedor corre `alembic upgrade head` y crea la tabla `documents`. La documentación interactiva queda en `http://localhost:8000/docs` (se apaga si pones `ENVIRONMENT=production`).
 
-### Opción 2: Ejecución Local (Poetry / venv) 💻
+### Opción 2: Local con Poetry
 ```bash
-cp .env.example .env
+cp .env.example .env        # ajusta DATABASE_URL a tu PostgreSQL y pon OPENAI_API_KEY
 poetry install
 poetry run python -m spacy download en_core_web_lg
 poetry run alembic upgrade head
 poetry run uvicorn app.main:app --reload
 ```
 
-### 🧪 Ejecución de Pruebas Automatizadas (100% Passing)
+### Pruebas
 ```bash
 poetry run pytest -v
-# o en venv: .\.venv\Scripts\python.exe -m pytest -v
+```
+Los tests no necesitan red, PostgreSQL ni API key real: usan SQLite en memoria y simulan el parser y el LLM. Sí leen la configuración, así que necesitan el `.env` (o `DATABASE_URL` y `OPENAI_API_KEY` en el entorno).
+
+---
+
+## Endpoints
+
+| Método | Ruta | Qué hace |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Estado de la API. |
+| `POST` | `/api/v1/extract/pdf` | Recibe un PDF (`multipart/form-data`, campo `file`), lo procesa y guarda el resultado. Responde `document_id`, `status`, `confidence_score` y `extracted_data`. |
+| `GET` | `/api/v1/documents/pending` | Lista los documentos en estado `PENDING`. |
+| `PATCH` | `/api/v1/documents/{document_id}/status` | Cambia el estado a `APPROVED` o `REJECTED` tras la revisión humana. |
+
+Errores de `POST /extract/pdf`: 415 si el archivo no es `.pdf`; 400 si el PDF está vacío, cifrado, sin texto o falla la anonimización; 429 si el proveedor limita las peticiones; 504 si el LLM no responde a tiempo (30 s por intento); 502 si el LLM falla de otra forma.
+
+---
+
+## Cómo funciona
+
+```mermaid
+flowchart TD
+    A[PDF subido a POST /api/v1/extract/pdf] --> B[PyMuPDFParser<br/>texto por bloques, en orden de lectura]
+    B --> C[PresidioPIIAnonymizer<br/>reemplaza datos personales por marcadores]
+    C --> D[Capa regex<br/>correo y teléfono]
+    C --> E[AIExtractor<br/>LLM + instructor → CandidateProfile]
+    D --> F[Fusión<br/>correo y teléfono de la regex reemplazan los del LLM]
+    E --> F
+    F --> G[Puntaje de confianza<br/>suma de pesos por campo lleno]
+    G -->|≥ 0.85| H[APPROVED]
+    G -->|< 0.85| I[PENDING → revisión humana]
+    H --> J[(PostgreSQL: tabla documents)]
+    I --> J
 ```
 
----
+1. **Lectura del PDF** (`app/infrastructure/parsers/pdf_parser.py`). PyMuPDF abre el archivo en memoria y junta los bloques de texto ordenados de arriba abajo y de izquierda a derecha. Rechaza un archivo vacío, uno que no puede abrir, uno cifrado y uno sin texto (por ejemplo, un escaneo sin OCR).
+2. **Anonimización** (`app/infrastructure/security/presidio_anonymizer.py`). Detalle en la sección siguiente.
+3. **Extracción híbrida** (`app/use_cases/extract_information.py`).
+   - Las expresiones regulares (`app/infrastructure/extractors/__init__.py`) buscan correos, teléfonos, URLs, LinkedIn y rangos de fechas. En la fusión solo se usan el correo y el teléfono.
+   - El LLM recibe el texto anonimizado y debe responder con el esquema Pydantic `CandidateProfile` (`app/domain/schemas.py`). Si la respuesta no cumple el esquema, instructor vuelve a preguntar (`max_retries=2`); si hay límite de peticiones o timeout, tenacity hace hasta 3 intentos con espera creciente. La temperatura es 0.
+4. **Confianza.** No la calcula el LLM. Es una suma de pesos según qué campos quedaron llenos: nombre 0.15, correo 0.10, teléfono 0.05, ubicación 0.05, resumen 0.10, habilidades 0.20 (completo desde 5), años de experiencia 0.05, experiencia laboral 0.20 (completo desde 2 cargos), educación 0.05 e idiomas 0.05.
+5. **Revisión humana.** Con 0.85 o más el documento queda `APPROVED`; con menos queda `PENDING` y aparece en `/documents/pending`.
+6. **Persistencia** (`app/infrastructure/database/`). SQLAlchemy 2.0 asíncrono con asyncpg. Se guarda el resultado completo en `extracted_data` (JSONB); el texto original no se guarda (`raw_text` queda como `"REDACTED"`).
 
-# 🧠 PARTE 1: Priorización y Criterio de Negocio
-
-### 1. Priorización de los 5 Casos de Uso
-
-| Rango | Caso de Uso | Complejidad Técnica | Coste / Riesgo | Impacto en Negocio | Time-to-Value | Justificación |
-| :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **1** | **Extracción de datos (PDFs/Emails)** | Media | Bajo / Medio | **Muy Alto** | **1-2 Semanas** | **(MVP Seleccionado)** Elimina el 80% del trabajo manual de data-entry. Alto volumen actual, impacto operativo inmediato. |
-| **2** | **Generación de Reportes** | Media | Bajo / Bajo | Alto | 3-4 Semanas | Automatiza entregables a clientes. Alto valor percibido con bajo riesgo de alucinación si se usa SQL/RAG estructurado. |
-| **3** | **Clasificación y Routing de Tickets** | Baja | Muy Bajo / Bajo | Medio | 1-2 Semanas | Rápido de implementar con modelos pequeños (BERT/8B). Descongestiona soporte técnico. |
-| **4** | **Asistente Chat (Datos SaaS)** | Alta | Alto / Alto | Medio-Alto | 2-3 Meses | Alto riesgo de alucinación de cara al cliente final. Requiere arquitectura RAG robusta y permisos multi-tenant. |
-| **5** | **Validación de Datos (ERP vs CRM)** | Baja | Nulo / Nulo | Alto | 1 Semana | **NO requiere IA Generativa.** Es un problema determinista que se resuelve con reglas e integraciones API directas. |
-
-### 2. Decisión Crítica: ¿Por qué Extracción de Documentos como Punto de Entrada?
-Es el caso de uso con la **mayor relación Impacto / Riesgo**:
-1. **Fricción Operativa Real:** Los equipos humanos pierden cientas de horas leyendo PDFs e ingresando datos manualmente en el SaaS/CRM.
-2. **Entorno Controlado:** La salida es estructurada (JSON) y puede validarse automáticamente con esquemas (Pydantic).
-3. **Bajo Riesgo de Cara al Cliente:** Al incluir un flujo *Human-In-The-Loop (HITL)*, los datos con baja confianza son revisados internamente antes de impactar sistemas críticos.
-
-### 3. Filtro Senior: ¿IA, Reglas o Híbrido?
-
-- **Caso 1 (Extracción PDFs/Emails):** **HÍBRIDO**. Reglas/Regex para parsing binario y sanitización local (Presidio), IA (LLM) para entender la semántica no estructurada del texto.
-- **Caso 2 (Reportes Clientes):** **HÍBRIDO**. IA para interpretar la consulta en lenguaje natural (Text-to-SQL / RAG), Reglas/Engine SQL para calcular los números exactos sin alucinación.
-- **Caso 3 (Routing Tickets):** **IA (Modelos Pequeños / Classifiers)**. Clasificación NLP o LLM 8B enfocado en taxonomía de soporte.
-- **Caso 4 (Asistente Chat):** **IA (RAG Avanzado)**. Embeddings + Vector DB + LLM para síntesis conversacional con guardrails.
-- **Caso 5 (Validación ERP vs CRM):** **REGLAS (DETERMINISTA)**. 
-  - **¿Por qué NO usaría IA aquí?** Validar si el NIT o teléfono en el CRM coincide con el ERP es una comparación de cadenas/números rígida. Usar un LLM aquí añade latencia, costos por token y el riesgo inaceptable de que el LLM "alucine" que dos números distintos son iguales por aproximación estadística.
+La IA solo está en el paso del LLM. Leer el PDF, anonimizar, validar y guardar son pasos deterministas.
 
 ---
 
-# 🏗️ PARTE 2: Diseño de Solución (El MVP Construido)
+## Anonimización
 
-### 1. Arquitectura de Solución (Alto Nivel)
+- **Qué se detecta:** `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `LOCATION` y `URL`, con un umbral de confianza de 0.35.
+- **Cómo se reemplaza:** cada hallazgo cambia por su tipo entre signos, por ejemplo `<PERSON>` o `<EMAIL_ADDRESS>`.
+- **Con qué:** Presidio corre en local con el modelo de spaCy `en_core_web_lg` y análisis en inglés. Correos, teléfonos, tarjetas e IP se detectan por patrones; nombres y lugares, por el modelo de lenguaje.
+- **Qué sale de la máquina:** al proveedor del LLM solo llega el texto anonimizado.
+
+### Limitaciones conocidas
+- Nombre, correo, teléfono y ubicación se reemplazan **antes** de extraer, así que el perfil devuelve los marcadores en esos campos. La capa regex corre sobre ese mismo texto anonimizado, por eso casi nunca encuentra un correo o un teléfono. Opciones de arreglo en el [issue #5](https://github.com/dylanalexi5/NovaExtract-AI/issues/5).
+- El puntaje de confianza cuenta un marcador como `<PERSON>` como campo lleno.
+- El modelo de spaCy es de inglés. En CVs en español detecta peor nombres y lugares. `scripts/setup_nlp_models.py` descarga también `es_core_news_md`, pero el anonimizador no lo usa.
+
+---
+
+## Estructura
 
 ```text
-[PDF / Email Input]
-        │
-        ▼
-┌────────────────────────┐
-│  FastAPI Ingestion     │ ◄── Punto de Entrada REST (API Gateway)
-└──────────┬─────────────┘
-           │
-           ▼
-┌────────────────────────┐
-│  PyMuPDF Text Extractor│ ◄── Extracción determinista de texto plano
-└──────────┬─────────────┘
-           │
-           ▼
-┌────────────────────────┐
-│  Microsoft Presidio    │ ◄── Sanitización local de PII (GDPR/Compliance)
-└──────────┬─────────────┘
-           │
-           ▼
-┌────────────────────────┐
-│  AIExtractor (Groq)    │ ◄── LLM (Llama-3.3-70b) + Instructor (Function Calling)
-└──────────┬─────────────┘
-           │
-           ▼
-┌────────────────────────┐
-│ Confidence & HITL Engine│ ◄── If Score >= 0.85 -> APPROVED | If < 0.85 -> PENDING
-└──────────┬─────────────┘
-           │
-           ▼
-┌────────────────────────┐
-│ PostgreSQL Repository   │ ◄── Persistencia asíncrona (SQLAlchemy 2.0)
-└────────────────────────┘
+app/
+├── api/              # Routers de FastAPI e inyección de dependencias
+├── core/config.py    # Configuración con pydantic-settings (lee .env)
+├── domain/           # Esquemas, modelos, interfaces y excepciones
+├── infrastructure/   # PyMuPDF, Presidio, regex, cliente LLM y base de datos
+└── use_cases/        # Ingesta y extracción
+migrations/           # Alembic
+tests/
 ```
-- **Dónde vive la IA:** La IA está encapsulada exclusivamente en el módulo `AIExtractor` en la capa de Infraestructura, desacoplada mediante la interfaz de Dominio `BaseExtractor`.
-- **Integración con Sistemas:** Expone Webhooks y endpoints REST (`POST /api/v1/extract/pdf`) para integrarse transparentemente con el CRM/SaaS existente.
-
-### 2. Uso Estratégico de IA
-
-- **¿Dónde usar LLMs?:** Exclusivamente en la transformación de texto desestructurado sanitizado a la entidad Pydantic `CandidateProfile`.
-- **¿Dónde usar Embeddings / Búsqueda Semántica?:** **NO se usan en el pipeline de extracción de 1 documento**. Se utilizarían en una etapa posterior del SaaS para permitir al equipo buscar candidatos por habilidades conceptuales (ej: "experto en microservicios cloud") usando `pgvector` o Qdrant.
-- **¿Usaría RAG?:** **NO para la extracción puntual de CVs**. RAG se requiere cuando el modelo necesita consultar una base de conocimiento externa. En la extracción de CVs, todo el contexto necesario reside dentro del propio documento.
-- **¿Dónde NO usar IA?:** 
-  - Extracción binaria de texto del PDF (usamos `PyMuPDF`).
-  - Detección y enmascaramiento de datos personales PII (usamos `Presidio` con SpaCy NLP local).
-  - Persistencia y validación de tipos de datos (usamos `Pydantic v2` y `SQLAlchemy`).
-
-### 3. Estrategia para Datos
-
-- **Procesamiento de Inputs:** PyMuPDF para archivos PDF; BeautifulSoup + Regex para correos HTML/texto plano.
-- **Calidad antes de IA:** 
-  - Validación de integridad binaria del archivo.
-  - Verificación de longitud mínima de texto (evita PDFs escaneados vacíos sin OCR).
-  - Sanitización estricta de caracteres de control nulos.
-- **Prevención de Errores Críticos:** Reglas heurísticas de respaldo para campos clave (email/teléfono) que verifican el resultado del LLM mediante Expresiones Regulares deterministas.
-
-### 4. Control de Outputs y Prevención de Alucinaciones
-
-- **Prevención de Alucinaciones:** Uso estricto de la librería **`instructor`** aprovechando *Function Calling / Structured Outputs* del LLM. El modelo no responde texto libre, sino que genera argumentos para un esquema JSON predefinido.
-- **Estructura Estricta:** Validación mediante modelos `Pydantic v2`. Si el LLM intenta inventar un campo o tipo de dato, Pydantic dispara un `ValidationError`.
-- **Consistencia & Resiliencia:** Decoradores con **`tenacity`** para reintentar la llamada al LLM con *Exponential Backoff* si ocurren errores transitorios o respuestas malformadas.
-
-### 5. Variante de Arquitectura: MVP vs Producción Escalable
-
-- **Versión Low-Cost / MVP (Implementada):**
-  - Procesamiento síncrono/directo en FastAPI.
-  - Modelo Llama-3.3-70b a través de Groq LPUs (Costo cercano a $0 en volúmenes iniciales).
-  - Base de datos PostgreSQL única.
-- **Versión Escalable (100k+ docs/día):**
-  - **Arquitectura Orientada a Eventos:** Endpoint FastAPI recibe el documento, lo almacena en S3/MinIO y publica un mensaje en **RabbitMQ/Kafka**.
-  - **Workers Asíncronos:** Cluster de workers **Celery** consumen la cola, procesan la IA y notifican vía **Webhooks/WebSockets**.
-  - **Semantic Caching:** Cache de prompts idénticos en **Redis** usando hashes del documento para evitar re-procesar archivos repetidos.
 
 ---
 
-# 🛡️ PARTE 3: Coste, Riesgos y Producción
+## Licencia
 
-### 1. Control de Costes de LLM en Producción
-- **Modelo Seleccionado:** `llama-3.3-70b-versatile` como el balance más sólido para extracción semántica y estructura de CVs en Groq.
-- **Max Tokens Caps & Truncamiento:** Truncar textos irrelevantes (ej: anexos legales en CVs) antes de enviarlos al LLM.
-- **Prompt Caching / Semantic Cache:** Almacenar en Redis las respuestas de documentos con hash idéntico.
-
-### 2. Trade-Offs Explícitos
-
-1. **Calidad vs Costo:** 
-   * *Decisión:* Elegimos **Llama-3.3-70B en Groq** sobre GPT-4o. Ofrece un 95%+ de la calidad de GPT-4o para extracción de entidades a una fracción de su costo ($0.59 vs $5.00 por millón de tokens).
-2. **Latencia vs Precisión:** 
-   * *Decisión:* Priorizamos la **Precisión** incluyendo sanitización PII previa y validación Pydantic posterior, aceptando un overhead de ~300ms local a cambio de 0% alucinaciones estructurales.
-3. **Modelo Grande vs Modelo Pequeño:** 
-   * *Decisión:* Usamos un **Modelo Grande (70B)** para el MVP porque los modelos pequeños (8B) sufren al extraer esquemas JSON complejos con campos anidados.
-
-### 3. Escalabilidad (Crecimiento 10x)
-- Inserción de capas de colas asíncronas (**RabbitMQ + Celery Workers**).
-- Desacoplamiento de la base de datos con **Connection Pooling (PgBouncer)** y réplicas de lectura.
-- Autoscale horizontal de contenedores FastAPI en Kubernetes / AWS ECS basado en uso de CPU y profundidad de cola.
-
-### 4. Seguridad, Riesgos y Compliance
-
-- **Datos Sensibles (PII):** Ingesta filtrada localmente con **Microsoft Presidio** (SpaCy) *antes* de que cualquier dato salga a la API del proveedor de LLM.
-- **Multi-Tenant (Aislamiento de Clientes):**
-  - Filtrado a nivel de Base de Datos usando `tenant_id` obligatorio en todas las consultas del Repositorio.
-  - Implementación de **Row Level Security (RLS)** en PostgreSQL para prevenir fuga de datos entre inquilinos.
-- **Prompt Injection (en sistemas RAG/LLM):**
-  - Sanitización de caracteres de escape e instrucciones de control en el input del usuario.
-  - Separación estricta entre el *System Prompt* (instrucciones inmuta bles del sistema) y el *User Content* dentro de la estructura de mensajes del API.
-- **Trazabilidad:** Registro estructurado (JSON Logs) de cada solicitud incluyendo `document_id`, `confidence_score`, latencia del proveedor y versión del modelo LLM utilizado.
+MIT. Ver [LICENSE](LICENSE).
 
 ---
 
-# 🚀 PARTE 4: Implementación, Adopción y Métricas
-
-### 1. De Idea a Producción (Roadmap)
-1. **Prototipo (Días 1-3):** Script en Python procesando PDFs locales con Instructor y mostrando JSONs en consola.
-2. **MVP (Semanas 1-2 - *Estado Actual*):** API FastAPI con Clean Architecture, sanitización PII, base de datos PostgreSQL, suite de tests y Docker Compose.
-3. **Producción (Meses 1-2):** Despliegue de colas asíncronas (Celery), métricas en Prometheus/Grafana, arquitectura multi-tenant con RLS y pipelines CI/CD.
-
-### 2. Colaboración con Equipos Internos
-- **Ingeniería:** Entrega de contratos OpenAPI (`openapi.json`) estrictos y SDKs/Webhooks para que los desarrolladores consuman la API sin fricción.
-- **Producto:** Definición conjunta del umbral de confianza (0.85) para la bandeja de revisión humana (HITL) y diseño de la interfaz de aprobación.
-- **Negocio:** Reportes de métricas de ahorro de tiempo y costo por documento procesado para justificar el ROI.
-
-### 3. Estrategia de Adopción
-- **Cero Fricción en el Workflow:** No obligar a los usuarios a usar un nuevo software; los datos procesados por la IA se inyectan automáticamente en el SaaS/CRM existente.
-- **Confianza Progresiva (HITL):** En la fase inicial, el 100% de las extracciones pasan por revisión humana rápida. A medida que los usuarios comprueban la precisión de la IA, la bandeja HITL solo recibe los casos borde (<85% confianza).
-
-### 4. Métricas de Éxito (KPIs)
-
-#### 2 Métricas Técnicas:
-1. **Latencia del Pipeline (p95):** `< 2.5 segundos` por documento end-to-end.
-2. **Tasa de Extracción Estructurada Exitosa:** `> 98%` de procesamientos sin `ValidationError` o fallos de esquema.
-
-#### 2 Métricas de Negocio:
-1. **Reducción de Tiempo Operativo:** `> 80%` de reducción en el tiempo que los empleados dedican al ingreso manual de datos.
-2. **Retorno de Inversión (ROI):** Lograr un ROI positivo en `< 3 meses`, comparando el costo de infraestructura contra las horas-hombre ahorradas.
-
----
-*NovaExtract AI está construida para ser un proyecto profesional listo para reclutadores de software e IA.*
-
----
-
-## 👨‍💻 Autor / Candidato
+## Autor
 
 **Dylan Alexis Rivera Ordoñez**  
 *Licenciado en Informática | Desarrollador de Software | IA Aplicada & Backend*  
