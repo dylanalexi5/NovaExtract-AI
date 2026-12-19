@@ -58,8 +58,10 @@ flowchart TD
     A[PDF subido a POST /api/v1/extract/pdf] --> B[PyMuPDFParser<br/>texto por bloques, en orden de lectura]
     B --> C[PresidioPIIAnonymizer<br/>reemplaza datos personales por marcadores]
     B --> D[Capa regex sobre el texto original<br/>correo y teléfono]
+    C --> N[Nombres detectados como PERSON<br/>se quedan en el servidor]
+    N --> F
     C --> E[AIExtractor<br/>LLM + instructor → CandidateProfile]
-    D --> F[Fusión<br/>correo y teléfono de la regex reemplazan los del LLM]
+    D --> F[Fusión<br/>nombre, correo y teléfono reales reemplazan los marcadores]
     E --> M[Se vacían los campos<br/>que solo traen un marcador]
     M --> F
     F --> G[Puntaje de confianza<br/>suma de pesos por campo lleno]
@@ -73,10 +75,11 @@ flowchart TD
 2. **Anonimización** (`app/infrastructure/security/presidio_anonymizer.py`). Detalle en la sección siguiente.
 3. **Extracción híbrida** (`app/use_cases/extract_information.py`).
    - Las expresiones regulares (`app/infrastructure/extractors/__init__.py`) buscan correos, teléfonos, URLs, LinkedIn y rangos de fechas en el **texto original**, que no sale del servidor. En la fusión solo se usan el primer correo y el primer teléfono que aparecen.
-   - El LLM recibe solo el texto anonimizado y debe responder con el esquema Pydantic `CandidateProfile` (`app/domain/schemas.py`). Como ahí el nombre, el correo, el teléfono y la ubicación son marcadores, esos campos se vacían antes de la fusión. Si la respuesta no cumple el esquema, instructor vuelve a preguntar (`max_retries=2`); si hay límite de peticiones o timeout, tenacity hace hasta 3 intentos con espera creciente. La temperatura es 0.
+   - El LLM recibe solo el texto anonimizado y debe responder con el esquema Pydantic `CandidateProfile` (`app/domain/schemas.py`). Como ahí el nombre, el correo, el teléfono y la ubicación son marcadores, esos campos se vacían antes de la fusión.
+   - El nombre sale de lo que Presidio detectó como `PERSON` en el texto original: se toma el primero que parece un nombre completo (2 a 5 palabras, sin dígitos). Si la respuesta no cumple el esquema, instructor vuelve a preguntar (`max_retries=2`); si hay límite de peticiones o timeout, tenacity hace hasta 3 intentos con espera creciente. La temperatura es 0.
 4. **Confianza.** No la calcula el LLM. Es una suma de pesos según qué campos quedaron llenos: nombre 0.15, correo 0.10, teléfono 0.05, ubicación 0.05, resumen 0.10, habilidades 0.20 (completo desde 5), años de experiencia 0.05, experiencia laboral 0.20 (completo desde 2 cargos), educación 0.05 e idiomas 0.05.
 5. **Revisión humana.** Con 0.85 o más el documento queda `APPROVED`; con menos queda `PENDING` y aparece en `/documents/pending`.
-6. **Persistencia** (`app/infrastructure/database/`). SQLAlchemy 2.0 asíncrono con asyncpg. Se guarda el resultado completo en `extracted_data` (JSONB), con el correo y el teléfono reales; el texto original no se guarda (`raw_text` queda como `"REDACTED"`).
+6. **Persistencia** (`app/infrastructure/database/`). SQLAlchemy 2.0 asíncrono con asyncpg. Se guarda el resultado completo en `extracted_data` (JSONB), con el nombre, el correo y el teléfono reales; el texto original no se guarda (`raw_text` queda como `"REDACTED"`).
 
 La IA solo está en el paso del LLM. Leer el PDF, anonimizar, validar y guardar son pasos deterministas.
 
@@ -87,10 +90,11 @@ La IA solo está en el paso del LLM. Leer el PDF, anonimizar, validar y guardar 
 - **Qué se detecta:** `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `LOCATION` y `URL`, con un umbral de confianza de 0.35.
 - **Cómo se reemplaza:** cada hallazgo cambia por su tipo entre signos, por ejemplo `<PERSON>` o `<EMAIL_ADDRESS>`.
 - **Con qué:** Presidio corre en local con el modelo de spaCy `en_core_web_lg` y análisis en inglés. Correos, teléfonos, tarjetas e IP se detectan por patrones; nombres y lugares, por el modelo de lenguaje.
-- **Qué sale de la máquina:** al proveedor del LLM solo llega el texto anonimizado. El correo y el teléfono se sacan del texto original en el servidor.
+- **Qué sale de la máquina:** al proveedor del LLM solo llega el texto anonimizado. El nombre, el correo y el teléfono se sacan del texto original en el servidor.
 
 ### Limitaciones conocidas
-- El **nombre** y la **ubicación** quedan vacíos: el LLM solo ve `<PERSON>` y `<LOCATION>`, y no hay una regex confiable para ellos. Recuperarlos de lo que detecta Presidio sería el siguiente paso.
+- La **ubicación** queda vacía: el LLM solo ve `<LOCATION>`.
+- El **nombre** depende de que Presidio lo detecte. Si el CV abre con otro nombre (por ejemplo, una referencia), se toma ese.
 - El modelo de spaCy es de inglés. En CVs en español detecta peor nombres y lugares. `scripts/setup_nlp_models.py` descarga también `es_core_news_md`, pero el anonimizador no lo usa.
 
 ---

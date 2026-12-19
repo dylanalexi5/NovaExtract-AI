@@ -10,7 +10,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
 - `docs/diseno.md` con el razonamiento de diseño de la prueba técnica.
 
 ### Corregido
-- El correo y el teléfono salen del texto original; los marcadores de Presidio ya no se devuelven ni suman confianza (#5).
+- El nombre, el correo y el teléfono salen del texto original; los marcadores de Presidio ya no se devuelven ni suman confianza (#5).
 - La regex devuelve los hallazgos en orden de aparición y ya no toma un rango de años por teléfono (#5).
 
 ### Cambiado
