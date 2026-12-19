@@ -57,13 +57,14 @@ Errores de `POST /extract/pdf`: 415 si el archivo no es `.pdf`; 400 si el PDF es
 flowchart TD
     A[PDF subido a POST /api/v1/extract/pdf] --> B[PyMuPDFParser<br/>texto por bloques, en orden de lectura]
     B --> C[PresidioPIIAnonymizer<br/>reemplaza datos personales por marcadores]
-    C --> D[Capa regex<br/>correo y teléfono]
+    B --> D[Capa regex sobre el texto original<br/>correo y teléfono]
     C --> E[AIExtractor<br/>LLM + instructor → CandidateProfile]
     D --> F[Fusión<br/>correo y teléfono de la regex reemplazan los del LLM]
-    E --> F
+    E --> M[Se vacían los campos<br/>que solo traen un marcador]
+    M --> F
     F --> G[Puntaje de confianza<br/>suma de pesos por campo lleno]
-    G -->|≥ 0.85| H[APPROVED]
-    G -->|< 0.85| I[PENDING → revisión humana]
+    G -->|0.85 o más| H[APPROVED]
+    G -->|menos de 0.85| I[PENDING → revisión humana]
     H --> J[(PostgreSQL: tabla documents)]
     I --> J
 ```
@@ -71,11 +72,11 @@ flowchart TD
 1. **Lectura del PDF** (`app/infrastructure/parsers/pdf_parser.py`). PyMuPDF abre el archivo en memoria y junta los bloques de texto ordenados de arriba abajo y de izquierda a derecha. Rechaza un archivo vacío, uno que no puede abrir, uno cifrado y uno sin texto (por ejemplo, un escaneo sin OCR).
 2. **Anonimización** (`app/infrastructure/security/presidio_anonymizer.py`). Detalle en la sección siguiente.
 3. **Extracción híbrida** (`app/use_cases/extract_information.py`).
-   - Las expresiones regulares (`app/infrastructure/extractors/__init__.py`) buscan correos, teléfonos, URLs, LinkedIn y rangos de fechas. En la fusión solo se usan el correo y el teléfono.
-   - El LLM recibe el texto anonimizado y debe responder con el esquema Pydantic `CandidateProfile` (`app/domain/schemas.py`). Si la respuesta no cumple el esquema, instructor vuelve a preguntar (`max_retries=2`); si hay límite de peticiones o timeout, tenacity hace hasta 3 intentos con espera creciente. La temperatura es 0.
+   - Las expresiones regulares (`app/infrastructure/extractors/__init__.py`) buscan correos, teléfonos, URLs, LinkedIn y rangos de fechas en el **texto original**, que no sale del servidor. En la fusión solo se usan el primer correo y el primer teléfono que aparecen.
+   - El LLM recibe solo el texto anonimizado y debe responder con el esquema Pydantic `CandidateProfile` (`app/domain/schemas.py`). Como ahí el nombre, el correo, el teléfono y la ubicación son marcadores, esos campos se vacían antes de la fusión. Si la respuesta no cumple el esquema, instructor vuelve a preguntar (`max_retries=2`); si hay límite de peticiones o timeout, tenacity hace hasta 3 intentos con espera creciente. La temperatura es 0.
 4. **Confianza.** No la calcula el LLM. Es una suma de pesos según qué campos quedaron llenos: nombre 0.15, correo 0.10, teléfono 0.05, ubicación 0.05, resumen 0.10, habilidades 0.20 (completo desde 5), años de experiencia 0.05, experiencia laboral 0.20 (completo desde 2 cargos), educación 0.05 e idiomas 0.05.
 5. **Revisión humana.** Con 0.85 o más el documento queda `APPROVED`; con menos queda `PENDING` y aparece en `/documents/pending`.
-6. **Persistencia** (`app/infrastructure/database/`). SQLAlchemy 2.0 asíncrono con asyncpg. Se guarda el resultado completo en `extracted_data` (JSONB); el texto original no se guarda (`raw_text` queda como `"REDACTED"`).
+6. **Persistencia** (`app/infrastructure/database/`). SQLAlchemy 2.0 asíncrono con asyncpg. Se guarda el resultado completo en `extracted_data` (JSONB), con el correo y el teléfono reales; el texto original no se guarda (`raw_text` queda como `"REDACTED"`).
 
 La IA solo está en el paso del LLM. Leer el PDF, anonimizar, validar y guardar son pasos deterministas.
 
@@ -86,11 +87,10 @@ La IA solo está en el paso del LLM. Leer el PDF, anonimizar, validar y guardar 
 - **Qué se detecta:** `PERSON`, `EMAIL_ADDRESS`, `PHONE_NUMBER`, `CREDIT_CARD`, `IBAN_CODE`, `IP_ADDRESS`, `LOCATION` y `URL`, con un umbral de confianza de 0.35.
 - **Cómo se reemplaza:** cada hallazgo cambia por su tipo entre signos, por ejemplo `<PERSON>` o `<EMAIL_ADDRESS>`.
 - **Con qué:** Presidio corre en local con el modelo de spaCy `en_core_web_lg` y análisis en inglés. Correos, teléfonos, tarjetas e IP se detectan por patrones; nombres y lugares, por el modelo de lenguaje.
-- **Qué sale de la máquina:** al proveedor del LLM solo llega el texto anonimizado.
+- **Qué sale de la máquina:** al proveedor del LLM solo llega el texto anonimizado. El correo y el teléfono se sacan del texto original en el servidor.
 
 ### Limitaciones conocidas
-- Nombre, correo, teléfono y ubicación se reemplazan **antes** de extraer, así que el perfil devuelve los marcadores en esos campos. La capa regex corre sobre ese mismo texto anonimizado, por eso casi nunca encuentra un correo o un teléfono. Opciones de arreglo en el [issue #5](https://github.com/dylanalexi5/NovaExtract-AI/issues/5).
-- El puntaje de confianza cuenta un marcador como `<PERSON>` como campo lleno.
+- El **nombre** y la **ubicación** quedan vacíos: el LLM solo ve `<PERSON>` y `<LOCATION>`, y no hay una regex confiable para ellos. Recuperarlos de lo que detecta Presidio sería el siguiente paso.
 - El modelo de spaCy es de inglés. En CVs en español detecta peor nombres y lugares. `scripts/setup_nlp_models.py` descarga también `es_core_news_md`, pero el anonimizador no lo usa.
 
 ---
