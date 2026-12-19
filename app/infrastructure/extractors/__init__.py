@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,15 @@ DATE_RANGE_PATTERN = re.compile(
 )
 
 
+# Two years joined by one separator ("2019-2023", "2019 2023"), which PHONE_PATTERN accepts.
+YEAR_RANGE_PATTERN = re.compile(r"(?:19|20)\d{2}[\s\-.](?:19|20)\d{2}")
+
+
+def _unique_in_order(values: Iterable[str]) -> list[str]:
+    """Deduplicates while keeping the order in which values appear in the text."""
+    return list(dict.fromkeys(values))
+
+
 @dataclass
 class RegexExtractionResult:
     """Container for deterministically extracted field values."""
@@ -101,22 +111,26 @@ def extract_with_regex(text: str) -> RegexExtractionResult:
     Returns:
         RegexExtractionResult with all pattern matches.
     """
-    # Extract emails (deduplicated, lowercased)
-    emails = list({m.lower() for m in EMAIL_PATTERN.findall(text)})
+    # Extract emails (deduplicated, lowercased, in order of appearance)
+    emails = _unique_in_order(m.lower() for m in EMAIL_PATTERN.findall(text))
 
-    # Extract phone numbers (deduplicated, stripped)
-    raw_phones = PHONE_PATTERN.findall(text)
-    phones = list({p.strip() for p in raw_phones if len(p.strip()) >= 7})
+    # Extract phone numbers (deduplicated, stripped, in order of appearance).
+    # A year range such as "2019-2023" matches PHONE_PATTERN, so it is dropped.
+    phones = _unique_in_order(
+        p.strip()
+        for p in PHONE_PATTERN.findall(text)
+        if len(p.strip()) >= 7 and not YEAR_RANGE_PATTERN.fullmatch(p.strip())
+    )
 
-    # Extract URLs (deduplicated)
-    urls = list({m for m in URL_PATTERN.findall(text)})
+    # Extract URLs (deduplicated, in order of appearance)
+    urls = _unique_in_order(URL_PATTERN.findall(text))
 
     # Extract LinkedIn specifically (first match)
     linkedin_match = LINKEDIN_PATTERN.search(text)
     linkedin_url = linkedin_match.group(0) if linkedin_match else None
 
     # Extract date ranges for employment periods
-    date_ranges = list({m.strip() for m in DATE_RANGE_PATTERN.findall(text)})
+    date_ranges = _unique_in_order(m.strip() for m in DATE_RANGE_PATTERN.findall(text))
 
     result = RegexExtractionResult(
         emails=emails,

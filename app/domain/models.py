@@ -46,6 +46,13 @@ class RawDocument(BaseModel):
         ...,
         description="Text AFTER PII anonymization (sensitive entities replaced with placeholders).",
     )
+    candidate_name: str | None = Field(
+        default=None,
+        description=(
+            "First full person name detected in the original text, taken as the "
+            "candidate's name. Stays on the server; the LLM only sees <PERSON>."
+        ),
+    )
     page_count: int = Field(
         default=0,
         ge=0,

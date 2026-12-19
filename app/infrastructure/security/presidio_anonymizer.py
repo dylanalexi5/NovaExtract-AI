@@ -18,7 +18,7 @@ from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
 
 from app.domain.exceptions import PIIAnonymizationError
-from app.domain.interfaces import PIIAnonymizer
+from app.domain.interfaces import AnonymizedText, PIIAnonymizer
 
 logger = logging.getLogger(__name__)
 
@@ -95,20 +95,25 @@ class PresidioPIIAnonymizer(PIIAnonymizer):
         )
 
     def anonymize(self, text: str) -> str:
+        """Detects and replaces sensitive PII entities in text with placeholders."""
+        return self.anonymize_with_names(text).text
+
+    def anonymize_with_names(self, text: str) -> AnonymizedText:
         """
-        Detects and replaces sensitive PII entities in text with placeholders.
+        Replaces sensitive PII entities with placeholders and returns the person names found.
 
         Args:
             text: Raw input text.
 
         Returns:
-            Sanitized text with PII entities masked.
+            AnonymizedText with the masked text and the PERSON spans in order of
+            appearance, without repeats.
 
         Raises:
             PIIAnonymizationError: If analyzer or anonymizer processing fails.
         """
         if not text or not text.strip():
-            return text
+            return AnonymizedText(text=text)
 
         try:
             results = self._analyzer.analyze(
@@ -120,7 +125,16 @@ class PresidioPIIAnonymizer(PIIAnonymizer):
 
             if not results:
                 logger.debug("No PII entities detected in input text.")
-                return text
+                return AnonymizedText(text=text)
+
+            # Names in order of appearance, without repeats. They stay on the server.
+            person_names = tuple(
+                dict.fromkeys(
+                    text[r.start : r.end].strip()
+                    for r in sorted(results, key=lambda r: r.start)
+                    if r.entity_type == "PERSON"
+                )
+            )
 
             operators = {
                 entity_type: OperatorConfig(
@@ -143,7 +157,7 @@ class PresidioPIIAnonymizer(PIIAnonymizer):
                 entity_types,
             )
 
-            return anonymized_result.text
+            return AnonymizedText(text=anonymized_result.text, person_names=person_names)
 
         except PIIAnonymizationError:
             raise

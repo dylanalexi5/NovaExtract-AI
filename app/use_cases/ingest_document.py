@@ -10,6 +10,7 @@ Operates exclusively against abstract domain interfaces via Constructor Dependen
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 from app.domain.exceptions import UnsupportedFileTypeError
@@ -17,6 +18,10 @@ from app.domain.interfaces import DocumentParser, PIIAnonymizer
 from app.domain.models import DocumentSource, RawDocument
 
 logger = logging.getLogger(__name__)
+
+# One word of a person's name: letters (accents included), optionally joined
+# by a hyphen or apostrophe, e.g. 'Gómez-Ruiz' or "O'Neill".
+_NAME_WORD = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*")
 
 
 class IngestDocumentUseCase:
@@ -86,7 +91,9 @@ class IngestDocumentUseCase:
         )
 
         # Step 3: Sanitize PII
-        sanitized_text = self._anonymizer.anonymize(parsed.text)
+        anonymized = self._anonymizer.anonymize_with_names(parsed.text)
+        sanitized_text = anonymized.text
+        candidate_name = self._pick_candidate_name(anonymized.person_names)
         logger.info(
             "Sanitized text for '%s': %d -> %d characters.",
             filename,
@@ -101,10 +108,26 @@ class IngestDocumentUseCase:
             content_type=content_type,
             raw_text=parsed.text,
             sanitized_text=sanitized_text,
+            candidate_name=candidate_name,
             page_count=parsed.page_count,
             char_count=len(sanitized_text),
             ingested_at=datetime.now(timezone.utc),
         )
+
+    @staticmethod
+    def _pick_candidate_name(person_names: tuple[str, ...]) -> str | None:
+        """
+        Returns the first detected name that looks like a full name.
+
+        A CV usually opens with the candidate's name, so the first full name is
+        taken. Single words ('Python') and anything with digits are skipped,
+        because the NER model sometimes tags them as PERSON.
+        """
+        for name in person_names:
+            words = name.split()
+            if 2 <= len(words) <= 5 and all(_NAME_WORD.fullmatch(w) for w in words):
+                return " ".join(words)
+        return None
 
     def _resolve_source(
         self, filename: str, content_type: str | None
