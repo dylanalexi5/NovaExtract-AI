@@ -13,6 +13,7 @@ against domain schemas, maintaining Clean Architecture boundaries.
 from __future__ import annotations
 
 import logging
+import re
 
 from app.domain.models import RawDocument
 from app.domain.schemas import CandidateProfile, ExtractionResult
@@ -20,6 +21,10 @@ from app.infrastructure.ai.instructor_client import AIExtractor
 from app.infrastructure.extractors import RegexExtractionResult, extract_with_regex
 
 logger = logging.getLogger(__name__)
+
+# Presidio replaces each detected entity with its type in angle brackets.
+_PLACEHOLDER = re.compile(r"<[A-Z_]+>")
+_IDENTITY_FIELDS = ("full_name", "email", "phone", "location")
 
 
 class ExtractInformationUseCase:
@@ -62,7 +67,9 @@ class ExtractInformationUseCase:
         logger.info("Starting hybrid extraction for '%s'.", document.filename)
 
         # ── Layer 1: Deterministic Regex Extraction ──────────────────
-        regex_result = extract_with_regex(document.sanitized_text)
+        # Runs on the original text: it stays on this server, and the anonymized
+        # text no longer contains the emails and phones the regex looks for.
+        regex_result = extract_with_regex(document.raw_text)
         logger.info(
             "Regex layer completed for '%s'. Fields: %s",
             document.filename,
@@ -74,6 +81,10 @@ class ExtractInformationUseCase:
             text=document.sanitized_text,
             response_model=CandidateProfile,
         )
+
+        # Placeholders such as '<PERSON>' are not data: drop them so they are
+        # neither returned nor counted in the confidence score.
+        llm_profile = self._sin_marcadores(llm_profile)
 
         llm_fields = self._identify_llm_fields(llm_profile)
         logger.info(
@@ -106,6 +117,22 @@ class ExtractInformationUseCase:
         )
 
         return result
+
+    @staticmethod
+    def _sin_marcadores(profile: CandidateProfile) -> CandidateProfile:
+        """
+        Clears identity fields that contain a Presidio placeholder.
+
+        The LLM only sees anonymized text, so for these fields it can only answer
+        with a placeholder ('<PERSON>', '<EMAIL_ADDRESS>', ...). Email and phone are
+        filled afterwards from the original text by the regex layer.
+        """
+        updates = {
+            name: None
+            for name in _IDENTITY_FIELDS
+            if (value := getattr(profile, name)) and _PLACEHOLDER.search(value)
+        }
+        return profile.model_copy(update=updates) if updates else profile
 
     @staticmethod
     def _merge_results(
