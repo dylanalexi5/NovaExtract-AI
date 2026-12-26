@@ -6,6 +6,7 @@ Ensures that Use Cases depend on abstractions, not on concrete ORM implementatio
 
 import uuid
 from abc import ABC, abstractmethod
+from typing import Any
 
 from app.domain.schemas import ExtractionResult
 
@@ -30,7 +31,7 @@ class DocumentRepository(ABC):
         ...
 
     @abstractmethod
-    async def get_by_id(self, document_id: uuid.UUID) -> dict | None:
+    async def get_by_id(self, document_id: uuid.UUID) -> dict[str, Any] | None:
         """
         Retrieves a document by its ID.
 
@@ -40,7 +41,7 @@ class DocumentRepository(ABC):
         ...
 
     @abstractmethod
-    async def get_pending_documents(self) -> list[dict]:
+    async def get_pending_documents(self) -> list[dict[str, Any]]:
         """
         Retrieves all documents currently in PENDING status.
         Useful for the HITL (Human-in-the-loop) review queue.

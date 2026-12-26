@@ -1,8 +1,8 @@
 # ── Stage 1: Base & Dependencies ───────────────────────────────────────
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 # Set environment variables for Poetry
-ENV POETRY_VERSION=1.7.1 \
+ENV POETRY_VERSION=2.4.3 \
     POETRY_HOME="/opt/poetry" \
     POETRY_VIRTUALENVS_IN_PROJECT=true \
     POETRY_NO_INTERACTION=1 \
@@ -30,7 +30,7 @@ RUN poetry run python -m spacy download en_core_web_lg
 
 
 # ── Stage 2: Runtime ───────────────────────────────────────────────────
-FROM python:3.11-slim as runtime
+FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

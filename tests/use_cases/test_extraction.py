@@ -5,7 +5,7 @@ Ensures the use case orchestration correctly delegates to the AI Extractor,
 without hitting the actual Groq API or network.
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -40,7 +40,7 @@ async def test_extraction_use_case_happy_path(
     mock_ai_extractor = AsyncMock()
     # Simulate a successful return from the LLM
     mock_ai_extractor.extract.return_value = CandidateProfile(**mock_groq_llm_payload)
-    
+
     use_case = ExtractInformationUseCase(ai_extractor=mock_ai_extractor)
 
     # Act
@@ -55,7 +55,7 @@ async def test_extraction_use_case_happy_path(
     assert result.source_filename == "test.pdf"
     assert result.extraction_method == "hybrid"
     assert result.profile.full_name == "Dylan M"
-    # Given the use case sets confidence to 0.95 artificially in the current implementation 
+    # Given the use case sets confidence to 0.95 artificially in the current implementation
     # (since LLM extraction succeeded), let's ensure it has a score.
     assert result.confidence_score > 0.0
 
@@ -69,7 +69,7 @@ async def test_extraction_use_case_handles_ai_error(mock_raw_document: RawDocume
     # Arrange
     mock_ai_extractor = AsyncMock()
     mock_ai_extractor.extract.side_effect = LLMExtractionError("Mock LLM Failure")
-    
+
     use_case = ExtractInformationUseCase(ai_extractor=mock_ai_extractor)
 
     # Act & Assert

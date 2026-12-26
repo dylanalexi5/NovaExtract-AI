@@ -22,7 +22,7 @@ def test_extraction_result_sets_pending_status_on_low_confidence(mock_groq_llm_p
         confidence_score=0.84,
         source_filename="test.pdf",
     )
-    
+
     assert result.requires_human_review is True
 
 
@@ -37,7 +37,7 @@ def test_extraction_result_sets_approved_status_on_high_confidence(mock_groq_llm
         confidence_score=0.90,
         source_filename="test.pdf",
     )
-    
+
     assert result.requires_human_review is False
 
 
@@ -48,7 +48,7 @@ def test_status_update_request_rejects_invalid_status():
     """
     with pytest.raises(ValidationError) as exc_info:
         StatusUpdateRequest(status="IN_PROGRESS")
-        
+
     errors = exc_info.value.errors()
     assert len(errors) > 0
     assert "String should match pattern" in errors[0]["msg"]
@@ -59,6 +59,6 @@ def test_status_update_request_accepts_valid_status():
     """Verifies that allowed statuses do not raise errors."""
     req_approved = StatusUpdateRequest(status="APPROVED")
     req_rejected = StatusUpdateRequest(status="REJECTED")
-    
+
     assert req_approved.status == "APPROVED"
     assert req_rejected.status == "REJECTED"

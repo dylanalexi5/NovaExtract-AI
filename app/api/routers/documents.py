@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_document_repository
 from app.domain.repositories import DocumentRepository
-from app.infrastructure.database.models import DocumentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +72,7 @@ async def update_document_status(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update document status due to a database error.",
-        )
+        ) from exc
 
     if not success:
         raise HTTPException(

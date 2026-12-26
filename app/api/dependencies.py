@@ -7,8 +7,6 @@ By centralizing DI here, we keep the API routers completely free of instantiatio
 logic, making them thin and highly testable.
 """
 
-from typing import AsyncGenerator
-
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +22,7 @@ from app.use_cases.extract_information import ExtractInformationUseCase
 from app.use_cases.ingest_document import IngestDocumentUseCase
 
 # ── Infrastructure Providers ───────────────────────────────────────────
+
 
 def get_document_parser() -> DocumentParser:
     """Provides a concrete PDF parser."""
@@ -50,6 +49,7 @@ def get_document_repository(
 
 
 # ── Use Case Providers ─────────────────────────────────────────────────
+
 
 def get_ingest_use_case(
     parser: DocumentParser = Depends(get_document_parser),

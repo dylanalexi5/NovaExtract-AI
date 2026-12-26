@@ -4,7 +4,8 @@ SQLAlchemy 2.0 ORM Models using DeclarativeBase and strict typing (Mapped[T]).
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import JSON, DateTime, Enum, Float, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -27,7 +28,7 @@ class DocumentStatus(enum.Enum):
 
 def _utcnow() -> datetime:
     """Helper to return aware UTC datetime for defaults."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class DocumentModel(Base):
@@ -49,7 +50,7 @@ class DocumentModel(Base):
 
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
 
-    extracted_data: Mapped[dict] = mapped_column(
+    extracted_data: Mapped[dict[str, Any]] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"), nullable=False
     )
 

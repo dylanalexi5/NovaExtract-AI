@@ -8,7 +8,6 @@ Usage:
 import subprocess
 import sys
 
-
 MODELS: list[dict[str, str]] = [
     {
         "name": "en_core_web_lg",

@@ -2,7 +2,7 @@
 Database session management using SQLAlchemy 2.0 with asyncpg.
 """
 
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 

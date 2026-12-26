@@ -27,9 +27,7 @@ class PyMuPDFParser(DocumentParser):
     producing cleaner reading order for multi-column resumes and layouts.
     """
 
-    SUPPORTED_CONTENT_TYPES: frozenset[str] = frozenset(
-        {"application/pdf", "application/x-pdf"}
-    )
+    SUPPORTED_CONTENT_TYPES: frozenset[str] = frozenset({"application/pdf", "application/x-pdf"})
 
     def extract_text(self, file_content: bytes, filename: str) -> ParsedDocument:
         """
@@ -82,9 +80,7 @@ class PyMuPDFParser(DocumentParser):
         except DocumentParsingError:
             raise
         except Exception as exc:
-            logger.error(
-                "Unexpected error extracting text from '%s': %s", filename, exc
-            )
+            logger.error("Unexpected error extracting text from '%s': %s", filename, exc)
             raise DocumentParsingError(
                 filename, f"Unexpected error during extraction: {exc}"
             ) from exc

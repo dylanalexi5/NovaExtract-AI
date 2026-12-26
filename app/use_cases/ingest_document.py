@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.domain.exceptions import UnsupportedFileTypeError
 from app.domain.interfaces import DocumentParser, PIIAnonymizer
@@ -31,9 +31,7 @@ class IngestDocumentUseCase:
     Dependencies are injected via constructor to enable complete decoupling and unit testability.
     """
 
-    SUPPORTED_PDF_TYPES: frozenset[str] = frozenset(
-        {"application/pdf", "application/x-pdf"}
-    )
+    SUPPORTED_PDF_TYPES: frozenset[str] = frozenset({"application/pdf", "application/x-pdf"})
 
     def __init__(
         self,
@@ -111,7 +109,7 @@ class IngestDocumentUseCase:
             candidate_name=candidate_name,
             page_count=parsed.page_count,
             char_count=len(sanitized_text),
-            ingested_at=datetime.now(timezone.utc),
+            ingested_at=datetime.now(UTC),
         )
 
     @staticmethod
@@ -129,9 +127,7 @@ class IngestDocumentUseCase:
                 return " ".join(words)
         return None
 
-    def _resolve_source(
-        self, filename: str, content_type: str | None
-    ) -> DocumentSource:
+    def _resolve_source(self, filename: str, content_type: str | None) -> DocumentSource:
         """
         Resolves document source origin.
 

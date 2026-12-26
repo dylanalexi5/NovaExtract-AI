@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     DATABASE_URL: PostgresDsn
 
     @property
-    def ASYNC_DATABASE_URL(self) -> str:
+    def ASYNC_DATABASE_URL(self) -> str:  # noqa: N802 - mirrors the env-var naming
         """Returns the asyncpg-compatible database URL."""
         return str(self.DATABASE_URL).replace("postgresql://", "postgresql+asyncpg://")
 
