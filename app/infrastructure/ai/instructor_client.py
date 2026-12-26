@@ -15,9 +15,9 @@ Key design decisions:
 from __future__ import annotations
 
 import logging
-from typing import TypeVar
+from typing import TypeVar, cast
 
-import instructor
+import instructor  # type: ignore[import-untyped]
 import openai
 from pydantic import BaseModel
 from tenacity import (
@@ -47,7 +47,8 @@ EXTRACTION_SYSTEM_PROMPT = (
     "preserve these placeholders exactly as-is in your output. "
     "Extract all available information accurately. For fields not found in the text, "
     "use null or empty lists as appropriate. "
-    "Evaluate your overall extraction confidence from 0.0 (no useful data) to 1.0 (complete profile)."
+    "Evaluate your overall extraction confidence from 0.0 (no useful data) "
+    "to 1.0 (complete profile)."
 )
 
 
@@ -156,7 +157,7 @@ class AIExtractor:
                 "LLM extraction completed. Schema: %s",
                 response_model.__name__,
             )
-            return result
+            return cast(T, result)
 
         except openai.APITimeoutError as exc:
             logger.error("LLM request timed out after %.1fs: %s", self._timeout, exc)

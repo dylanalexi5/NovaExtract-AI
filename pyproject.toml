@@ -43,6 +43,14 @@ build-backend = "poetry.core.masonry.api"
 target-version = "py311"
 line-length = 100
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency markers are meant to be used as argument defaults.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Form", "fastapi.Query"]
+
+[tool.ruff.lint.per-file-ignores]
+# Alembic's env.py must put the project on sys.path before importing it.
+"migrations/env.py" = ["E402"]
+
 [tool.ruff.lint]
 select = [
     "E",    # pycodestyle errors
@@ -62,6 +70,11 @@ python_version = "3.11"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+# PyMuPDF and Presidio expose untyped constructors and methods.
+module = ["app.infrastructure.parsers.*", "app.infrastructure.security.*"]
+disallow_untyped_calls = false
 
 # ── Pytest ───────────────────────────────────────────────────────────
 [tool.pytest.ini_options]

@@ -1,5 +1,7 @@
 # NovaExtract AI
 
+[![ci](https://github.com/dylanalexi5/NovaExtract-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/dylanalexi5/NovaExtract-AI/actions/workflows/ci.yml)
+
 API en **FastAPI** que recibe un CV en PDF y devuelve un perfil estructurado (experiencia, educación, habilidades, idiomas). Saca el texto con **PyMuPDF**, anonimiza los datos personales en local con **Microsoft Presidio**, pide los campos a un LLM compatible con la API de OpenAI (por defecto **Llama 3.3 70B en Groq**) a través de **instructor**, y guarda el resultado en **PostgreSQL** con una cola de revisión humana.
 
 Es un MVP que nació como prueba técnica. El razonamiento de negocio y las propuestas que no están construidas viven en [docs/diseno.md](docs/diseno.md).
@@ -30,11 +32,32 @@ poetry run alembic upgrade head
 poetry run uvicorn app.main:app --reload
 ```
 
-### Pruebas
+### Pruebas y calidad
 ```bash
-poetry run pytest -v
+poetry install --with dev
+poetry run pytest -v          # 27 pruebas
+poetry run ruff check .       # lint
+poetry run mypy app           # tipos en modo estricto
 ```
-Los tests no necesitan red, PostgreSQL ni API key real: usan SQLite en memoria y simulan el parser y el LLM. Sí leen la configuración, así que necesitan el `.env` (o `DATABASE_URL` y `OPENAI_API_KEY` en el entorno).
+Los tests no necesitan red, PostgreSQL, API key ni `.env`: usan SQLite en memoria, simulan el parser y el LLM, y ponen valores de prueba en la configuración. GitHub Actions corre lint, tipos, pruebas y la construcción de la imagen Docker en cada push y pull request.
+
+### Ejemplo
+```bash
+curl -F "file=@mi_cv.pdf" http://localhost:8000/api/v1/extract/pdf
+```
+```json
+{
+  "document_id": "6f1c2a4e-…",
+  "status": "PENDING",
+  "confidence_score": 0.8,
+  "extracted_data": {
+    "full_name": "Ana Gómez",
+    "email": "ana@example.com",
+    "skills": ["Python", "SQL", "FastAPI"],
+    "work_experience": [{"job_title": "Analista de datos", "company": "…"}]
+  }
+}
+```
 
 ---
 
@@ -127,5 +150,5 @@ MIT. Ver [LICENSE](LICENSE).
 📍 Pasto, Colombia  
 📧 **Email:** [Dylanpasto@hotmail.com](mailto:Dylanpasto@hotmail.com)  
 🐙 **GitHub:** [github.com/dylanalexi5](https://github.com/dylanalexi5)  
-💼 **LinkedIn:** [linkedin.com/in/dylan-rivera](https://www.linkedin.com/in/dylan-rivera)
+💼 **LinkedIn:** [linkedin.com/in/dylan-rivera-915ba220b](https://www.linkedin.com/in/dylan-rivera-915ba220b)
 

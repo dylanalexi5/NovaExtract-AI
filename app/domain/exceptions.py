@@ -108,4 +108,3 @@ class LLMRateLimitError(LLMExtractionError):
             f"Rate limit exceeded for LLM provider '{provider}'. "
             "Retry after backoff or upgrade API tier."
         )
-

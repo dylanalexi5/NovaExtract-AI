@@ -137,15 +137,15 @@ class PresidioPIIAnonymizer(PIIAnonymizer):
             )
 
             operators = {
-                entity_type: OperatorConfig(
-                    "replace", {"new_value": f"<{entity_type}>"}
-                )
+                entity_type: OperatorConfig("replace", {"new_value": f"<{entity_type}>"})
                 for entity_type in self._entities
             }
 
             anonymized_result = self._anonymizer.anonymize(
                 text=text,
-                analyzer_results=results,
+                # Presidio's analyzer and anonymizer ship separate (but compatible)
+                # RecognizerResult classes, so the stubs disagree.
+                analyzer_results=results,  # type: ignore[arg-type]
                 operators=operators,
             )
 
@@ -163,6 +163,4 @@ class PresidioPIIAnonymizer(PIIAnonymizer):
             raise
         except Exception as exc:
             logger.error("Error during PII anonymization: %s", exc)
-            raise PIIAnonymizationError(
-                f"Unexpected error during PII analysis: {exc}"
-            ) from exc
+            raise PIIAnonymizationError(f"Unexpected error during PII analysis: {exc}") from exc

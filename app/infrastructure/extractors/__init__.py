@@ -52,7 +52,7 @@ DATE_RANGE_PATTERN = re.compile(
     r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4})"  # Month YYYY
     r"|(?:\d{4})"  # or bare YYYY
     r")"
-    r"\s*[-–—]\s*"
+    r"\s*[-–—]\s*"  # noqa: RUF001 - en/em dashes are common in CV date ranges
     r"(?:"
     r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{4})"  # Month YYYY
     r"|(?:\d{4})"  # or YYYY

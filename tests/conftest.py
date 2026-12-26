@@ -5,6 +5,13 @@ This module provides mocks and dummy payloads to isolate tests from
 external I/O (Database, Groq/OpenAI, and File System).
 """
 
+import os
+
+# Tests never reach a real database or LLM, but Settings validates these at
+# import time. Placeholders let a fresh clone run `pytest` with no .env file.
+os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
+os.environ.setdefault("OPENAI_API_KEY", "test-key-not-used")
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
